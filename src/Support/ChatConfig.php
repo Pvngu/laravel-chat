@@ -6,6 +6,15 @@ use Illuminate\Database\Eloquent\Model;
 
 final class ChatConfig
 {
+    // What a chat id looks like: digits, few enough to fit a bigint (PostgreSQL fails on a longer one, instead of
+    // finding nothing)
+    public const ID = '[0-9]{1,18}';
+
+    public static function isId(string $value): bool
+    {
+        return preg_match('/^'.self::ID.'$/D', $value) === 1;
+    }
+
     /** @return class-string<Model> */
     public static function userModel(): string
     {

@@ -29,6 +29,7 @@ use Pvngu\Chat\ChatManager;
  * @method static int sendDueReminders()
  * @method static \Pvngu\Chat\Models\SavedMessage saveMessage(\Illuminate\Database\Eloquent\Model $user, \Pvngu\Chat\Models\Message $message)
  * @method static void unsaveMessage(\Illuminate\Database\Eloquent\Model $user, \Pvngu\Chat\Models\Message $message)
+ * @method static void accessChanged(\Illuminate\Database\Eloquent\Model $user)
  * @method static bool isLastAdmin(\Pvngu\Chat\Models\Conversation $conversation, \Illuminate\Database\Eloquent\Model $user)
  *
  * @see ChatManager

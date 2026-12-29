@@ -11,6 +11,7 @@ use Pvngu\Chat\Http\Resources\SharedFileResource;
 use Pvngu\Chat\Models\Attachment;
 use Pvngu\Chat\Models\Conversation;
 use Pvngu\Chat\Models\Message;
+use Pvngu\Chat\Support\ChatConfig;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AttachmentController
@@ -23,7 +24,7 @@ class AttachmentController
         Gate::authorize('view', $conversation);
         $request->validate([
             'type' => ['nullable', 'in:media,files'],
-            'before' => ['nullable', 'string', 'regex:/^[0-9]+$/'],
+            'before' => ['nullable', 'string', 'regex:/^'.ChatConfig::ID.'$/D'],
         ]);
 
         $attachments = (new Attachment)->getTable();

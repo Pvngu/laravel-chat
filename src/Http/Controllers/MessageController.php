@@ -15,21 +15,12 @@ use Pvngu\Chat\Models\Message;
 
 class MessageController extends Controller
 {
-    // Page 1 holds the latest messages, page 2 the ones before, and so on. Each page lists its messages oldest first,
-    // so messages sent within the same second (timestamps have one-second precision) keep their order
     public function index(Request $request, Conversation $conversation): AnonymousResourceCollection
     {
         Gate::authorize('view', $conversation);
 
-        $messages = $conversation->messages()
-            ->inChat() // replies are in their threads, unless they were sent to the chat too
-            ->with(Message::presentationRelations())
-            ->orderByDesc('id')
-            ->simplePaginate((int) config('laravel-chat.pagination.messages', 50))
-            ->withQueryString();
-        $messages->setCollection($messages->getCollection()->reverse()->values());
-
-        return MessageResource::collection($messages);
+        // Replies are in their threads, unless they were sent to the chat too
+        return $this->messagePage($request, $conversation->messages()->inChat());
     }
 
     public function store(StoreMessageRequest $request, Conversation $conversation)
@@ -49,11 +40,11 @@ class MessageController extends Controller
             }
         }
 
-        // A forwarded GIF comes along with its message
+        // A forwarded message brings its GIF and its files (ChatManager::send copies them)
         $gif = $request->validated('gif') ?? $forwardedFrom?->gif;
         $body = (string) $request->input('body', '');
         $files = $request->file('attachments', []);
-        if ($body === '' && $files === [] && $gif === null) {
+        if ($body === '' && $files === [] && $gif === null && ! $forwardedFrom?->attachments()->exists()) {
             throw ValidationException::withMessages(['body' => 'The message is empty.']);
         }
 

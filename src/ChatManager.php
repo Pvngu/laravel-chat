@@ -11,9 +11,11 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Pvngu\Chat\Casts\UtcDatetime;
 use Pvngu\Chat\Contracts\ChatPresence;
 use Pvngu\Chat\Contracts\ChatUserProvider;
+use Pvngu\Chat\Events\AccessChanged;
 use Pvngu\Chat\Events\ConversationJoined;
 use Pvngu\Chat\Events\ConversationUpdated;
 use Pvngu\Chat\Events\MessageDeleted;
@@ -21,6 +23,7 @@ use Pvngu\Chat\Events\MessageSent;
 use Pvngu\Chat\Events\MessageUpdated;
 use Pvngu\Chat\Events\ReminderDue;
 use Pvngu\Chat\Jobs\SendReminder;
+use Pvngu\Chat\Models\Attachment;
 use Pvngu\Chat\Models\Conversation;
 use Pvngu\Chat\Models\ConversationType;
 use Pvngu\Chat\Models\Mention;
@@ -241,6 +244,22 @@ class ChatManager
      */
     public function removeMember(Conversation $conversation, Model $user, ?Model $by = null, ?Model $successor = null): void
     {
+        $this->changingMembers($conversation, function () use ($conversation, $user, $by, $successor) {
+            $this->takeOut($conversation, $user, $by, $successor);
+        });
+    }
+
+    // One membership change of a chat at a time: two admins leaving at once would each see the other as the admin left
+    private function changingMembers(Conversation $conversation, Closure $change): void
+    {
+        DB::transaction(function () use ($conversation, $change) {
+            Conversation::query()->whereKey($conversation->getKey())->lockForUpdate()->first();
+            $change();
+        });
+    }
+
+    private function takeOut(Conversation $conversation, Model $user, ?Model $by, ?Model $successor): void
+    {
         $participant = $conversation->participants()->where('user_id', $user->getKey())->first();
         if ($participant === null) {
             return;
@@ -270,18 +289,29 @@ class ChatManager
      */
     public function setRole(Conversation $conversation, Model $user, string $role, ?Model $by = null): void
     {
-        $participant = $conversation->participants()->where('user_id', $user->getKey())->first();
-        if ($participant === null || $participant->role === $role) {
-            return;
-        }
-        if ($role !== Participant::ADMIN && $this->isLastAdmin($conversation, $user)) {
-            return;
-        }
+        $this->changingMembers($conversation, function () use ($conversation, $user, $role, $by) {
+            $participant = $conversation->participants()->where('user_id', $user->getKey())->first();
+            if ($participant === null || $participant->role === $role) {
+                return;
+            }
+            if ($role !== Participant::ADMIN && $this->isLastAdmin($conversation, $user)) {
+                return;
+            }
 
-        $participant->forceFill(['role' => $role])->save();
-        $conversation->unsetRelation('participants');
-        $event = $role === Participant::ADMIN ? Message::EVENT_PROMOTED : Message::EVENT_DEMOTED;
-        $this->recordMembership($conversation, $by ?? $user, $event, $user);
+            $participant->forceFill(['role' => $role])->save();
+            $conversation->unsetRelation('participants');
+            $event = $role === Participant::ADMIN ? Message::EVENT_PROMOTED : Message::EVENT_DEMOTED;
+            $this->recordMembership($conversation, $by ?? $user, $event, $user);
+        });
+    }
+
+    /**
+     * What $user can see changed outside the chat: tell their open pages, which would otherwise keep getting messages
+     * until they're reloaded. Call it when you disable an account or take away someone's access to the chat.
+     */
+    public function accessChanged(Model $user): void
+    {
+        AccessChanged::dispatch($user);
     }
 
     // Whether $user is the only admin left
@@ -297,7 +327,8 @@ class ChatManager
     /**
      * Sends a message, storing any uploaded files on the configured disk. Posting in a public channel joins it. With
      * $thread it's a reply in that message's thread: it stays out of the chat itself (and its unread count), and
-     * whoever started the thread, replied or is mentioned follows it. With $alsoInChat it shows in the chat too.
+     * whoever started the thread, replied or is mentioned follows it. With $alsoInChat it shows in the chat too. A
+     * forwarded message brings copies of its files, unless you give it others.
      *
      * @param  array<int, UploadedFile>  $files
      */
@@ -315,10 +346,10 @@ class ChatManager
         $disk = config('laravel-chat.attachments.disk') ?? config('filesystems.default');
         $directory = trim((string) config('laravel-chat.attachments.directory', 'chat-attachments'), '/');
         $stored = [];
-        $unarchived = collect();
+        $resurfaced = collect();
 
         try {
-            $message = DB::transaction(function () use ($conversation, $sender, $body, $files, $replyTo, $forwardedFrom, $gif, $thread, $alsoInChat, $disk, $directory, &$stored, &$unarchived) {
+            $message = DB::transaction(function () use ($conversation, $sender, $body, $files, $replyTo, $forwardedFrom, $gif, $thread, $alsoInChat, $disk, $directory, &$stored, &$resurfaced) {
                 $participant = $this->addParticipant($conversation, $sender, notify: false);
                 // Posting in a public channel joins it
                 if ($participant->wasRecentlyCreated) {
@@ -347,9 +378,16 @@ class ChatManager
                     $message->attachments()->create([
                         'disk' => $disk,
                         'path' => $path,
-                        'name' => $file->getClientOriginalName(),
+                        'name' => $this->fileName($file->getClientOriginalName()),
                         'mime_type' => $file->getMimeType() ?: $file->getClientMimeType(),
                         'size' => $file->getSize(),
+                    ]);
+                }
+
+                foreach ($files === [] && $forwardedFrom ? $forwardedFrom->attachments : [] as $original) {
+                    $stored[] = $path = $this->copyFile($original, $disk, "$directory/{$conversation->id}");
+                    $message->attachments()->create([
+                        ...$original->only(['name', 'mime_type', 'size']), 'disk' => $disk, 'path' => $path,
                     ]);
                 }
 
@@ -360,13 +398,14 @@ class ChatManager
                     }
                 }
 
+                $resurfaced = $this->buriedFor($conversation);
                 $conversation->forceFill(['last_message_at' => $message->created_at])->save();
                 // Your own message isn't unread for you, and a new message brings an archived chat back
                 $participant->forceFill(['last_read_message_id' => $message->id])->save();
                 $archived = $conversation->participants()->whereNotNull('archived_at')->with('user')->get();
                 if ($archived->isNotEmpty()) {
                     Participant::query()->whereKey($archived->modelKeys())->update(['archived_at' => null]);
-                    $unarchived = $archived->map(fn (Participant $participant) => $participant->user)->filter()->values();
+                    $resurfaced = $resurfaced->concat($archived->map(fn (Participant $participant) => $participant->user)->filter());
                 }
 
                 return $message;
@@ -378,10 +417,11 @@ class ChatManager
             throw $exception;
         }
 
-        // Back in their sidebar (it had left their lists, and their browser stopped following it), before the message.
-        // The sender's own browser too: the tab that replied had the archived chat open without listing it, so it
-        // doesn't follow it either until it hears this.
-        foreach ($unarchived as $user) {
+        // Back in their sidebar (it had left their lists, or was too far down to be loaded, so their browser doesn't
+        // follow it), before the message.
+        // The sender's own browser too: the tab that replied had the chat open without listing it, so it doesn't
+        // follow it either until it hears this.
+        foreach ($resurfaced as $user) {
             $joined = new ConversationJoined($conversation, $user);
             if ((string) $user->getKey() === (string) $sender->getKey()) {
                 $joined->socket = null;
@@ -394,6 +434,68 @@ class ChatManager
         }
 
         return $message;
+    }
+
+    /**
+     * The people this conversation is too far down the sidebar for: their browser loads the list a page at a time, and
+     * only follows what it loaded. Counted from half a page, since chats may have left the list after it was loaded.
+     * Channels are always all listed.
+     *
+     * @return Collection<int, Model>
+     */
+    private function buriedFor(Conversation $conversation): Collection
+    {
+        if ($conversation->isChannel()) {
+            return collect();
+        }
+        $table = $conversation->getTable();
+        $above = Participant::query()->from((new Participant)->getTable().' as listed')
+            ->join("$table as above", 'above.id', '=', 'listed.conversation_id')
+            ->whereColumn('listed.user_id', (new Participant)->qualifyColumn('user_id'))
+            ->whereNull('listed.archived_at')
+            ->where('above.type', '!=', ConversationType::Channel->value)
+            ->whereRaw('coalesce(above.last_message_at, above.created_at) > ?', [
+                $conversation->fromDateTime($conversation->last_message_at ?? $conversation->created_at),
+            ])
+            ->selectRaw('count(*)');
+
+        return $conversation->participants()
+            ->whereNull('archived_at') // those come back anyway
+            ->where($above->toBase(), '>=', max(1, intdiv((int) config('laravel-chat.pagination.conversations', 30), 2)))
+            ->with('user')
+            ->get()
+            ->map(fn (Participant $participant) => $participant->user)
+            ->filter()
+            ->values();
+    }
+
+    // Its own copy, so what happens to the original message's files doesn't reach the forwarded ones
+    private function copyFile(Attachment $original, string $disk, string $directory): string
+    {
+        $extension = pathinfo($original->path, PATHINFO_EXTENSION);
+        $path = $directory.'/'.Str::random(40).($extension === '' ? '' : ".$extension");
+        $source = Storage::disk($original->disk);
+
+        $copied = $original->disk === $disk
+            ? $source->copy($original->path, $path)
+            : ($stream = $source->readStream($original->path)) && Storage::disk($disk)->writeStream($path, $stream);
+        if (! $copied) {
+            throw new RuntimeException("Could not copy the attachment {$original->name}.");
+        }
+
+        return $path;
+    }
+
+    // As long as its column takes, its extension kept
+    private function fileName(string $name): string
+    {
+        if (mb_strlen($name) <= 255) {
+            return $name;
+        }
+        $extension = pathinfo($name, PATHINFO_EXTENSION);
+        $ending = $extension === '' || mb_strlen($extension) > 20 ? '' : ".$extension";
+
+        return mb_substr($name, 0, 255 - mb_strlen($ending)).$ending;
     }
 
     public function edit(Message $message, string $body): Message
@@ -409,13 +511,22 @@ class ChatManager
     public function delete(Message $message): void
     {
         $kind = $message->conversation->isChannel() ? 'channel' : 'conversation';
-        $message->delete();
+        $thread = DB::transaction(function () use ($message) {
+            // A reply: its thread is counted again, once nobody else is changing it
+            $thread = $message->thread_id !== null
+                ? Message::withTrashed()->whereKey($message->thread_id)->lockForUpdate()->first()
+                : null;
+            $message->delete();
+            $thread?->forceFill([
+                'reply_count' => $thread->replies()->count(),
+                'last_reply_at' => $thread->replies()->max('created_at'),
+            ])->save();
+
+            return $thread;
+        });
         MessageDeleted::dispatch($message->conversation_id, $kind, (string) $message->id);
 
-        // A reply: its thread counts one less
-        if ($message->thread_id !== null && ($thread = $message->thread) !== null) {
-            $replies = $thread->replies();
-            $thread->forceFill(['reply_count' => $replies->count(), 'last_reply_at' => $replies->max('created_at')])->save();
+        if ($thread !== null && ! $thread->trashed()) {
             MessageUpdated::dispatch($thread);
         }
     }
@@ -532,8 +643,10 @@ class ChatManager
     // A reply arrived: count it, and the people in the thread follow it (whoever started it, the replier, who it mentions)
     private function threadReplied(Message $thread, Message $reply): void
     {
-        // Counted from the table, not this copy of the message, which may be out of date
-        $thread->forceFill(['reply_count' => $thread->replies()->count(), 'last_reply_at' => $reply->created_at])->save();
+        // Added to what the database has: a reply sent at the same moment can't be seen from here yet, so counting them
+        // would miss it, and this copy of the message may be out of date
+        $thread->newQuery()->whereKey($thread->getKey())->increment('reply_count', 1, ['last_reply_at' => $reply->created_at]);
+        $thread->refresh();
 
         if ($thread->sender_id !== null) {
             $this->followThread($thread, $thread->sender_id);

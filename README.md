@@ -235,6 +235,12 @@ Times from the browser (`mutedUntil`, `remindAt`, sent as UTC "…Z" strings) ar
 0.1.0 have `timestamp` columns holding the app's wall time: change them to `dateTime` and convert existing values to
 UTC (nothing to do in an app on UTC).
 
+## When someone loses access
+
+A socket stays on the channels it joined, so a page left open would go on receiving messages after you disable its
+account or take away its access. Tell it with `Chat::accessChanged($user)`: vue-chat's `connectEcho` loads the chat again,
+drops what the API refuses (403 or 404) and leaves those channels. Being removed from a chat is handled already.
+
 ## Membership lines
 
 When someone joins (by posting in a public channel), leaves, or is added or removed through the API, the chat gets a
@@ -305,7 +311,7 @@ latest reply first, with each one's `unreadCount` and `latestReplies` (up to `pa
 
 Upgrading from an earlier version: run `php artisan chat:install` again (or publish `laravel-chat-migrations`) and keep
 only the migrations you don't have yet (`create_chat_reminders_table`, `create_chat_saved_messages_table`,
-`update_chat_messages_for_threads`, `update_chat_messages_for_threads_in_chat`), then
+`update_chat_messages_for_threads`, `update_chat_messages_for_threads_in_chat`, `update_chat_tables_with_indexes`), then
 `php artisan migrate`.
 
 ## GIFs
@@ -328,7 +334,7 @@ and when `broadcasting.enabled` is on they're broadcast too:
 | Channel | Events |
 | --- | --- |
 | `private-chat.conversation.{id}` | `.message.sent`, `.message.updated`, `.message.deleted`, `.conversation.updated` |
-| `private-chat.user.{publicId}` | `.conversation.joined` (added to a chat, a conversation started with them (with its first message in it), or a new message brought back one they had archived) |
+| `private-chat.user.{publicId}` | `.conversation.joined` (added to a chat, a conversation started with them (with its first message in it), or a new message in one they had archived or that was too far down their list to be loaded), `.access.changed` |
 | `presence-chat.presence.{key}` | joining/leaving, `.presence.changed` |
 
 The package registers who may listen (members of the conversation, anyone in the tenant for a public channel, and
@@ -358,7 +364,7 @@ All under `/api/chat` (configurable). Lists are Laravel resource collections; pa
 | GET | `{kind}/{id}` | One conversation or channel |
 | PATCH | `{kind}/{id}` | Admins: `{ name?, description?, isPrivate? }` (description and privacy for channels) |
 | POST | `{kind}/{id}/notifications` | `{ level: 'all' \| 'mentions' \| 'none', mutedUntil? }` |
-| GET | `{kind}/{id}/messages?page=` | Page 1 is the latest messages; each page lists them oldest first |
+| GET | `{kind}/{id}/messages?page=&before=` | Page 1 is the latest messages; each page lists them oldest first. `before` (a message's id) asks for the ones before it instead, so deleted ones don't shift the page |
 | POST | `{kind}/{id}/messages` | `{ body, replyToId?, forwardedFromId?, attachments[]?, gif? }` (multipart with files) |
 | GET | `{kind}/{id}/files?type=&before=` | Its files, newest first: `media` (photos and videos the browser shows) or `files`; `before` is the last id shown |
 | POST | `{kind}/{id}/read`, `/favorite` | Mark read; `{ favorite }` |
@@ -371,7 +377,7 @@ All under `/api/chat` (configurable). Lists are Laravel resource collections; pa
 | GET | `reminders` | Your reminders still to come: `{ messageId, remindAt, chat: { kind, id } }` |
 | PUT / DELETE | `messages/{id}/saved` | Save a message for later; unsave it |
 | GET | `saved` | Your saved messages, newest first: `{ message, chat: { kind, id, name, isDirect }, savedAt }` |
-| GET / POST | `messages/{id}/replies?page=` | A thread's replies (page 1 is the latest); reply like a message, `alsoSendToChat?` |
+| GET / POST | `messages/{id}/replies?page=&before=` | A thread's replies (page 1 is the latest); reply like a message, `alsoSendToChat?` |
 | POST | `messages/{id}/thread/read` | You've seen the thread's replies |
 | GET | `threads` | Threads you follow, latest reply first: `{ message, chat, unreadCount, latestReplies }` |
 | GET | `users` | People you can start a conversation with |

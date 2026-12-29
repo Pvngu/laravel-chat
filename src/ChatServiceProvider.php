@@ -52,6 +52,7 @@ class ChatServiceProvider extends ServiceProvider
                 __DIR__.'/../database/migrations/create_chat_saved_messages_table.php' => database_path('migrations/'.date('Y_m_d_His', time() + 2).'_create_chat_saved_messages_table.php'),
                 __DIR__.'/../database/migrations/update_chat_messages_for_threads.php' => database_path('migrations/'.date('Y_m_d_His', time() + 3).'_update_chat_messages_for_threads.php'),
                 __DIR__.'/../database/migrations/update_chat_messages_for_threads_in_chat.php' => database_path('migrations/'.date('Y_m_d_His', time() + 4).'_update_chat_messages_for_threads_in_chat.php'),
+                __DIR__.'/../database/migrations/update_chat_tables_with_indexes.php' => database_path('migrations/'.date('Y_m_d_His', time() + 5).'_update_chat_tables_with_indexes.php'),
             ], 'laravel-chat-migrations');
             $this->commands([InstallCommand::class, SendRemindersCommand::class]);
         }
@@ -63,7 +64,7 @@ class ChatServiceProvider extends ServiceProvider
     {
         $this->callAfterResolving(BroadcastManager::class, function (BroadcastManager $broadcast) {
             $broadcast->channel(ChatConfig::channel('conversation.{conversationId}'), function (Model $user, string $conversationId) {
-                $conversation = ctype_digit($conversationId) ? Conversation::query()->find($conversationId) : null;
+                $conversation = ChatConfig::isId($conversationId) ? Conversation::query()->find($conversationId) : null;
 
                 return $conversation !== null && Gate::forUser($user)->allows('view', $conversation);
             });

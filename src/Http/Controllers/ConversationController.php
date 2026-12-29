@@ -48,7 +48,8 @@ class ConversationController extends Controller
 
     private function searchTerm(Request $request): ?string
     {
-        $term = trim(mb_substr((string) $request->query('search', ''), 0, 100));
+        $search = $request->query('search');
+        $term = is_string($search) ? trim(mb_substr($search, 0, 100)) : '';
 
         return $term === '' ? null : $term;
     }

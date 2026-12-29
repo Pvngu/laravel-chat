@@ -17,12 +17,13 @@ use Pvngu\Chat\Http\Controllers\UnreadController;
 use Pvngu\Chat\Http\Controllers\UserController;
 use Pvngu\Chat\Http\Middleware\EnsureFeatureEnabled;
 use Pvngu\Chat\Http\Middleware\RecordPresence;
+use Pvngu\Chat\Support\ChatConfig;
 
 $prefix = config('laravel-chat.routes.prefix', 'api/chat');
 $name = config('laravel-chat.routes.name', 'chat.');
 
 // Chat ids are numeric; anything else is a 404 (and never reaches PostgreSQL as a bigint comparison)
-$ids = ['conversation' => '[0-9]+', 'message' => '[0-9]+', 'attachment' => '[0-9]+'];
+$ids = array_fill_keys(['conversation', 'message', 'attachment'], ChatConfig::ID);
 
 Route::prefix($prefix)->name($name)->where($ids)->group(function () {
     // A feature's routes are a 404 when laravel-chat.features turns it off

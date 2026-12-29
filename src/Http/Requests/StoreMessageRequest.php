@@ -4,6 +4,7 @@ namespace Pvngu\Chat\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
 use Pvngu\Chat\Http\Requests\Concerns\MessageContentRules;
+use Pvngu\Chat\Support\ChatConfig;
 
 class StoreMessageRequest extends FormRequest
 {
@@ -16,8 +17,8 @@ class StoreMessageRequest extends FormRequest
 
         return [
             ...$rules,
-            'replyToId' => [...$this->unlessOff('replies'), 'nullable', 'string', 'regex:/^[0-9]+$/'],
-            'forwardedFromId' => [...$this->unlessOff('forwarding'), 'nullable', 'string', 'regex:/^[0-9]+$/'],
+            'replyToId' => [...$this->unlessOff('replies'), 'nullable', 'string', 'regex:/^'.ChatConfig::ID.'$/D'],
+            'forwardedFromId' => [...$this->unlessOff('forwarding'), 'nullable', 'string', 'regex:/^'.ChatConfig::ID.'$/D'],
             // A reply in a thread that shows in the chat too
             'alsoSendToChat' => ['sometimes', 'boolean'],
         ];

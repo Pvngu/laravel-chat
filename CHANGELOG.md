@@ -3,6 +3,30 @@
 All notable changes to `pvngu/laravel-chat` are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Upgrading: publish `laravel-chat-migrations`, keep only `update_chat_tables_with_indexes`, and migrate.
+
+### Added
+
+- `GET {kind}/{id}/messages?before=` and `messages/{id}/replies?before=`: the ones before a message, so messages
+  deleted or sent while someone pages back aren't skipped. Page numbers still work.
+- `Chat::accessChanged($user)`, broadcast as `.access.changed` on the person's own channel: call it when you disable an
+  account or take away their access, so their open pages stop showing (and receiving) what they can't see anymore.
+- `sender` (`id`, `name`, `avatarUrl`) on every message, so people who left a chat are still named on theirs.
+- Indexes on the columns that point at messages and conversations: PostgreSQL and SQLite don't make them for foreign
+  keys, as MySQL does.
+
+### Fixed
+
+- Forwarding a message brings its files (as copies). They were left out, and a message with only files was refused.
+- A message in a conversation too far down someone's list to be loaded brings it into their sidebar
+  (`.conversation.joined`), instead of arriving unseen.
+- Two admins leaving a chat at once no longer leave it without one.
+- A thread's reply count stays right when people reply (or delete replies) at the same moment.
+- A reply to a message with only files quotes their names instead of nothing.
+- Ids too long for the database, `search[]=` and file names over 255 characters no longer fail with a 500 on PostgreSQL.
+
 ## [0.1.1] - 2026-11-08
 
 ### Added

@@ -49,6 +49,7 @@ class MessagesTest extends TestCase
         $page2->assertJsonPath('data.0', [
             'id' => (string) $first->id,
             'senderId' => (string) $this->john->id,
+            'sender' => ['id' => (string) $this->john->id, 'name' => 'John Doe', 'avatarUrl' => null],
             'text' => 'one',
             'sentAt' => '2026-03-10T09:00:00Z',
             'isEdited' => false,

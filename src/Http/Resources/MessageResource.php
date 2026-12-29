@@ -4,6 +4,7 @@ namespace Pvngu\Chat\Http\Resources;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Arr;
 use Pvngu\Chat\Http\Resources\Concerns\PresentsPeople;
 use Pvngu\Chat\Models\Attachment;
 use Pvngu\Chat\Models\Mention;
@@ -26,6 +27,8 @@ class MessageResource extends JsonResource
         return [
             'id' => (string) $this->id,
             'senderId' => $this->personId($this->sender, $this->sender_id),
+            // Named here too: whoever left the chat isn't among its people anymore
+            'sender' => $this->sender ? Arr::only($this->person($this->sender, $this->sender_id), ['id', 'name', 'avatarUrl']) : null,
             'text' => $this->body,
             'sentAt' => $this->created_at->toIso8601ZuluString(),
             'isEdited' => $this->edited_at !== null,
@@ -89,11 +92,7 @@ class MessageResource extends JsonResource
                 'messageId' => (string) $replyTo->id,
                 'senderName' => $this->person($replyTo->sender, $replyTo->sender_id)['name'],
                 // A deleted original's text isn't repeated in replies
-                'text' => match (true) {
-                    $replyTo->trashed() => '',
-                    $replyTo->body === '' && $replyTo->gif !== null => 'GIF',
-                    default => $replyTo->displayText(),
-                },
+                'text' => $replyTo->trashed() ? '' : $replyTo->previewText(),
             ] : null,
         ];
     }

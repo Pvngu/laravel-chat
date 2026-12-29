@@ -187,7 +187,7 @@ class Message extends ChatModel
         return (string) preg_replace(self::GROUP_MENTION_PATTERN, '@$1', $text);
     }
 
-    // What the sidebar shows for this message
+    // What the sidebar, and a reply's quote, show for this message
     public function previewText(): string
     {
         if ($this->body !== '') {
@@ -203,6 +203,6 @@ class Message extends ChatModel
     // Relations a MessageResource reads
     public static function presentationRelations(): array
     {
-        return ['sender', 'eventUser', 'replyTo.sender', 'replyTo.personMentions.user', 'attachments', 'reactions.user', 'personMentions.user', 'thread.sender'];
+        return ['sender', 'eventUser', 'replyTo.sender', 'replyTo.personMentions.user', 'replyTo.attachments', 'attachments', 'reactions.user', 'personMentions.user', 'thread.sender'];
     }
 }

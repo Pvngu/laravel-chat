@@ -18,20 +18,12 @@ use Pvngu\Chat\Models\ThreadFollower;
 // Threads: replies to a message, kept out of the chat itself
 class ThreadController extends Controller
 {
-    // A thread's replies: page 1 holds the latest, each page lists them oldest first (like a chat's messages)
+    // A thread's replies, paged like a chat's messages
     public function replies(Request $request, Message $message): AnonymousResourceCollection
     {
         Gate::authorize('view', $message->conversation);
-        $thread = $this->threadOf($message);
 
-        $replies = $thread->replies()
-            ->with(Message::presentationRelations())
-            ->orderByDesc('id')
-            ->simplePaginate((int) config('laravel-chat.pagination.messages', 50))
-            ->withQueryString();
-        $replies->setCollection($replies->getCollection()->reverse()->values());
-
-        return MessageResource::collection($replies);
+        return $this->messagePage($request, $this->threadOf($message)->replies());
     }
 
     // { body, attachments[]?, gif?, replyToId?, alsoSendToChat? } like a message; it can quote a message of this thread,
